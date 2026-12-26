@@ -1,0 +1,5 @@
+data/
+runs/
+viewer/plays.json
+__pycache__/
+.pytest_cache/
