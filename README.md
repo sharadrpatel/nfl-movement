@@ -2,26 +2,37 @@
 
 Predicts where NFL players run while a pass is in the air, and replays each play with the prediction drawn over what happened. Built for the [Big Data Bowl 2026 prediction task](https://www.kaggle.com/competitions/nfl-big-data-bowl-2026-prediction).
 
-> **The numbers below come from simulated plays.** NFL tracking data can't be redistributed, so this repo includes a simulator that writes the same file format. These scores show that the code works. They say nothing about accuracy on real football.
+Results on 2,050 real plays from the last 41 games in the dataset (24 December 2023 to 7 January 2024), none of them used for training or tuning:
 
-| Simulated test games | RMSE (yards) |
+| Method | RMSE (yards) |
 |---|---:|
-| Stand still | 3.200 |
-| Constant velocity | 1.184 |
-| Receiver meets ball | 1.115 |
-| **Model** | **0.413** |
+| Stand still | 4.194 |
+| Constant velocity | 1.599 |
+| Receiver meets ball | 1.533 |
+| **Model** | **0.542** |
+
+Resampling whole games gives a 95% range of 0.50 to 0.59 for the model. As in the competition, it's told where the ball will land and how long the pass stays in the air. These are not leaderboard scores, which come from other games.
+
+Longer passes are harder:
+
+| Time in the air | Test plays | Model RMSE (yards) |
+|---|---:|---:|
+| Up to 1 second | 1,168 | 0.16 |
+| 1.1 to 2 seconds | 722 | 0.45 |
+| 2.1 to 3 seconds | 152 | 0.93 |
+| Over 3 seconds | 8 | 1.57 |
 
 ## Run it
 
 ```sh
 pip install -r requirements.txt
-python -m airtime.synth        # write simulated plays
+python -m airtime.synth        # write simulated plays in the NFL file format
 python -m airtime.train        # train, then compare with the baselines
 python -m airtime.export       # save sample plays for the viewer
 python -m http.server -d viewer
 ```
 
-Then open http://localhost:8000. Run the tests with `pytest`.
+Then open http://localhost:8000. Run the tests with `pytest`. Scores from simulated plays only show that the code works.
 
 ## Get the real data
 
@@ -32,13 +43,13 @@ Then open http://localhost:8000. Run the tests with `pytest`.
 ```sh
 kaggle competitions download -c nfl-big-data-bowl-2026-prediction -p data/raw
 unzip data/raw/*.zip -d data/raw
-python -m airtime.train --data data/raw/train --out runs/real
+python -m airtime.train --data data/raw/train --out runs/real --epochs 60 --batch 64 --lr 3e-3
 python -m airtime.export --data data/raw/train --run runs/real
 ```
 
-The loader was written from the published file format and has only been run on simulated files so far. If a column differs, it stops and names the missing one.
+These are the settings behind the table above. If a column is missing, the loader stops and names it.
 
-`data/` and `viewer/plays.json` are ignored by git. Keep it that way for real data, and check the competition rules before publishing a viewer that contains any.
+The competition rules don't allow sharing the data, so `data/` and `viewer/plays.json` are ignored by git. Don't publish a viewer that contains real plays. The scores are in [results/metrics.json](results/metrics.json).
 
 ## How it works
 
@@ -48,13 +59,12 @@ The loader was written from the published file format and has only been run on s
 
 ## Decisions worth knowing
 
-- **Games are split by date**: train on the earliest, tune on later ones, test once on the latest. A random split would leak, because plays from one game share players and tactics.
-- **Baselines need no training.** "Receiver meets ball" uses only the landing spot, and on receivers it comes close to the model (0.31 against 0.23 yards average miss). The model earns its keep on defenders.
+- **Games are split by date**: train on the earliest, tune on later ones, test once on the latest. I compared three training settings on the validation games, and only the best one was scored on the test games. A random split would leak, because plays from one game share players and tactics.
+- **Baselines need no training.** "Receiver meets ball" sends the receiver to the landing spot and moves everyone else at constant velocity. It misses receivers by 0.71 yards on average and defenders by 1.50. The model misses by 0.28 and 0.44.
 - **The viewer shows an even spread** from the model's best play to its worst.
 - **A test proves the model can't see the future.** It scrambles the true paths and checks that predictions don't change.
 
 ## Next steps
 
-- Train on the real data and replace the table above.
-- Find where the model fails: by coverage, route and air time.
+- Find where the model fails by coverage and route.
 - Add player features such as height, weight and position.

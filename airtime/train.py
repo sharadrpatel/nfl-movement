@@ -11,7 +11,7 @@ import torch
 
 from .baselines import BASELINES
 from .data import ROLES, graded, load_plays, rmse, split_by_time
-from .model import MovementModel, make_batch, predict, save
+from .model import MovementModel, load, make_batch, predict, save
 
 
 def pick_device():
@@ -41,6 +41,20 @@ def error_by_role(plays, preds):
     return out
 
 
+def score_on_test(out, test, data, device):
+    """Compare the saved model with the baselines and write metrics.json."""
+    model = load(out / "model.pt", device)
+    report = {}
+    for name, preds in {**{n: [f(p) for p in test] for n, f in BASELINES.items()}, "Model": predict(model, test)}.items():
+        report[name] = {"rmse": round(rmse(test, preds), 4), "by_time": error_by_time(test, preds),
+                        "by_role": error_by_role(test, preds)}
+    (out / "metrics.json").write_text(json.dumps({"data": data, "test_plays": len(test), "results": report}, indent=2))
+
+    print(f"\n{'':22}{'test RMSE':>10}   average miss in yards, by role")
+    for name, r in report.items():
+        print(f"{name:22}{r['rmse']:>10.3f}   " + ", ".join(f"{k} {v:.2f}" for k, v in r["by_role"].items()))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", default="data/simulated")
@@ -51,6 +65,8 @@ def main():
     ap.add_argument("--width", type=int, default=96)
     ap.add_argument("--limit", type=int, help="use only the first N plays")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--skip-test", action="store_true", help="stop after validation; use this while choosing settings")
+    ap.add_argument("--test-only", action="store_true", help="score the model already saved in --out")
     a = ap.parse_args()
 
     torch.manual_seed(a.seed)
@@ -58,6 +74,9 @@ def main():
     device = pick_device()
     train, val, test = split_by_time(load_plays(a.data, a.limit))
     print(f"{len(train)} training, {len(val)} validation and {len(test)} test plays, on {device}")
+
+    if a.test_only:
+        return score_on_test(Path(a.out), test, a.data, device)
 
     model = MovementModel(a.width).to(device)
     steps = a.epochs * -(-len(train) // a.batch)
@@ -89,17 +108,8 @@ def main():
         print(f"epoch {epoch:3d}  loss {np.mean(losses):.4f}  validation RMSE {score:.4f}{'  saved' if score == best else ''}")
 
     # The test games are used once, here, with the epoch that did best on validation.
-    from .model import load
-    model = load(out / "model.pt", device)
-    report = {}
-    for name, preds in {**{n: [f(p) for p in test] for n, f in BASELINES.items()}, "Model": predict(model, test)}.items():
-        report[name] = {"rmse": round(rmse(test, preds), 4), "by_time": error_by_time(test, preds),
-                        "by_role": error_by_role(test, preds)}
-    (out / "metrics.json").write_text(json.dumps({"data": a.data, "test_plays": len(test), "results": report}, indent=2))
-
-    print(f"\n{'':22}{'test RMSE':>10}   average miss in yards, by role")
-    for name, r in report.items():
-        print(f"{name:22}{r['rmse']:>10.3f}   " + ", ".join(f"{k} {v:.2f}" for k, v in r["by_role"].items()))
+    if not a.skip_test:
+        score_on_test(out, test, a.data, device)
 
 
 if __name__ == "__main__":
