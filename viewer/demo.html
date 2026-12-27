@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Move the ball and watch a model trained on real NFL plays predict where the receiver and defenders run.">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Air Time: where will they run?</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Outfit:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1726);--ink:light-dark(#10223a,#e9f1f8);--soft:light-dark(#4b5f76,#a5b8ca);--sky:light-dark(#4fb3e8,#16466b);--on-sky:light-dark(#10223a,#fff);--line:light-dark(#d5dfe8,#24384d);--hot:light-dark(#d95f00,#ff8a33)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(20px,3vw,44px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.in{max-width:1100px;margin:auto}
+h1,h2{font:600 clamp(30px,5vw,46px)/1.05 Outfit,system-ui,sans-serif;margin:0 0 8px;text-wrap:balance}
+h2{font-size:26px}
+p{margin:0;max-width:68ch}
+header{background:var(--sky);color:var(--on-sky);margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + 24px)!important}
+#stage{position:relative;margin-top:18px;overflow:hidden;border-radius:10px}canvas{display:block;width:100%}
+#stage button{position:absolute;width:44px;height:44px;min-height:0;margin:-22px 0 0 -22px;padding:0;border-radius:50%;background:none}
+#ball{touch-action:none;cursor:grab;z-index:2}#ball:active{cursor:grabbing}#stage button:focus-visible{outline-color:#fff;outline-offset:-6px}
+.bar output{min-width:44px;font-weight:600;font-variant-numeric:tabular-nums}
+.key{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:10px;font-size:14px}
+.key i{display:inline-block;width:13px;height:13px;border-radius:50%;margin-right:6px;vertical-align:-1px;border:2.5px solid}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
+button,select{font:600 16px Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:0;background:#10223a;color:#fff;cursor:pointer}
+#go{min-width:92px}select{flex:1 1 190px}
+input[type=range]{flex:1 1 220px;height:44px;accent-color:#10223a}
+:root[data-theme=dark] input[type=range]{accent-color:#ff8a33}
+label.t{display:flex;gap:8px;align-items:center;min-height:44px;font-size:15px}label.t input{width:20px;height:20px;accent-color:#10223a}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.figs{display:flex;flex-wrap:wrap;gap:12px 36px;margin-top:14px;font-variant-numeric:tabular-nums}
+.figs b{display:block;font:600 32px/1.1 Outfit,system-ui,sans-serif}.figs span{font-size:14px}
+svg{display:block;width:100%;height:300px;margin-top:16px;font:13px Inter,system-ui,sans-serif}
+.small{color:var(--soft);font-size:14px;margin-top:12px}
+</style>
+<header class="band"><div class="in">
+<h1>Move the ball. See where they run.</h1>
+<p>Drag the ball to choose where the pass lands, or click another receiver to throw to them. A model trained on 9,904 real NFL plays predicts how the receiver and the nearest defenders react.</p>
+<div id="stage"><canvas id="field" role="img" aria-label="The play from above, with predicted paths"></canvas><button id="ball" aria-label="Landing spot. Drag it, or use the arrow keys."></button></div>
+<div class="key"><span><i style="background:#ffd23f;border-color:#ffd23f"></i>Targeted receiver</span><span><i style="background:#fff;border-color:#fff"></i>Defender</span><span><i style="border-color:#ffd23f"></i>Other receiver, click to throw there</span><span><i style="background:#7fa9c4;border-color:#7fa9c4"></i>Not predicted</span><span id="ck" hidden><i style="border-color:#9fd8ff;border-style:dotted"></i>Constant velocity</span></div>
+<div class="bar"><button id="go">Play</button><input type="range" id="scrub" min="0" step="any" value="0" aria-label="Time in the play"></div>
+<div class="bar"><select id="pick" aria-label="Choose a starting position"></select><label class="t">Time in the air <input type="range" id="air" min="5" max="30" step="1" style="width:auto;flex:1 1 120px"><output id="airv"></output></label><label class="t"><input type="checkbox" id="cv">Show constant velocity</label></div>
+<div class="figs"><div><b id="near">0 yd</b><span>from the receiver to the ball when it lands</span></div><div><b id="def">0 yd</b><span>from the closest predicted defender to the ball</span></div></div>
+</div></header>
+<section class="band"><div class="in">
+<h2>How accurate is it on real plays?</h2>
+<p>Average distance between the prediction and where players really went, in yards, on <span id="n"></span> plays from games the model never trained on.</p>
+<svg id="chart" role="img" aria-label="Average miss by time since the throw, for the model and two baselines"></svg>
+<p class="small">The starting positions above are simulated, because NFL tracking data can't be shared, so there is no right answer to compare them with. The model and this chart come from real plays. Trained on data from the NFL Big Data Bowl 2026. Not affiliated with the NFL. <a href="https://github.com/sharadrpatel/nfl-movement" style="color:inherit">Code and method</a></p>
+</div></section>
+<script>
+/*MODEL*/
+{
+const D=/*DATA*/null,run=airTimeModel(D.shapes,D.weights);
+const $=id=>document.getElementById(id),cv=$('field'),g=cv.getContext('2d'),PRE=9,HOLD=6,SHOWN=3,NEAR=20,REACH=15;
+let S,ball,frames,target,paths,shown,t=0,on=false,last=0,view={x0:0,k:1,h:1};
+const lerp=(a,f)=>{const i=Math.max(0,Math.min(a.length-1,Math.floor(f))),j=Math.min(a.length-1,i+1),u=Math.min(1,Math.max(0,f-i));return [a[i][0]+(a[j][0]-a[i][0])*u,a[i][1]+(a[j][1]-a[i][1])*u]};
+const now=p=>p.history[PRE],far=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const passer=()=>S.players.find(p=>p.role===3);
+// A typical time in the air for a throw of this length, fitted to the real plays.
+const typical=()=>clamp(Math.round((.049*far(now(passer()),ball)+.09)*10),5,30);
+function predict(){
+ const players=S.players.map((p,i)=>({history:p.history,role:p.role===0||p.role===2?(i===target?0:2):p.role}));
+ const all=run(players,ball,frames);
+ // The training data grades the receiver and the few defenders closest to the ball, so only those are drawn.
+ const near=S.players.map((p,i)=>[p.role===1?far(now(p),ball):Infinity,i]).filter(d=>d[0]<NEAR).sort((a,b)=>a[0]-b[0]).slice(0,SHOWN).map(d=>d[1]);
+ shown=[target,...near];paths={};
+ for(const i of shown)paths[i]=[now(S.players[i]),...all[i]];
+ const end=i=>far(paths[i][frames],ball),yd=v=>v.toFixed(1)+' yd';
+ $('near').textContent=yd(end(target));$('def').textContent=near.length?yd(Math.min(...near.map(end))):'none near';
+ $('air').value=frames;$('airv').textContent=(frames/10).toFixed(1)+' s';$('scrub').max=PRE+frames;
+}
+function layout(){
+ const w=cv.clientWidth,lo=now(passer())[0]-4,hi=Math.max(...S.players.map(p=>now(p)[0]),S.ball[0])+12;
+ const k=Math.min(540/53.3,w/Math.max(hi-lo,38)),h=k*53.3;view={x0:(lo+hi)/2-w/k/2,k,h,w};
+}
+const X=x=>(x-view.x0)*view.k,Y=y=>view.h-y*view.k;
+function draw(){
+ if(!S)return;layout();
+ const{w,h,k}=view,r=devicePixelRatio||1;
+ if(cv.width!==Math.round(w*r)||cv.height!==Math.round(h*r)){cv.width=Math.round(w*r);cv.height=Math.round(h*r);cv.style.height=h+'px'}
+ g.setTransform(r,0,0,r,0,0);
+ g.fillStyle='#0f4569';g.fillRect(0,0,w,h);g.fillStyle='#0b3654';g.fillRect(X(-20),0,30*k,h);g.fillRect(X(110),0,40*k,h);
+ g.lineWidth=1;g.font='600 14px Outfit,system-ui';g.textAlign='center';
+ for(let x=10;x<=110;x+=5){g.strokeStyle=x%10?'#ffffff26':'#ffffff55';g.beginPath();g.moveTo(X(x),0);g.lineTo(X(x),h);g.stroke();if(x%10==0&&x>10&&x<110){g.fillStyle='#ffffff80';g.fillText(50-Math.abs(60-x),X(x),h-10)}}
+ const f=t-PRE,dot=(p,R,fill,stroke,dash)=>{g.beginPath();g.arc(X(p[0]),Y(p[1]),R,0,7);g.setLineDash(dash||[]);if(fill){g.fillStyle=fill;g.fill()}if(stroke){g.strokeStyle=stroke;g.lineWidth=2.5;g.stroke()}g.setLineDash([])};
+ const path=(a,to,c,d,width)=>{if(to<=0)return;g.beginPath();g.moveTo(X(a[0][0]),Y(a[0][1]));for(let i=1;i<to&&i<a.length;i++)g.lineTo(X(a[i][0]),Y(a[i][1]));const e=lerp(a,to);g.lineTo(X(e[0]),Y(e[1]));g.setLineDash(d||[]);g.strokeStyle=c;g.lineWidth=width||2;g.stroke();g.setLineDash([])};
+ S.players.forEach((p,i)=>{
+  const c=i===target?'#ffd23f':p.role===1?'#fff':'#7fa9c4';
+  const open=i!==target&&(p.role===0||p.role===2);
+  if(open){dot(f<=0?lerp(p.history,t):now(p),6,'#0f4569','#ffd23f');return}
+  if(f<=0){dot(lerp(p.history,t),shown.includes(i)?7:6,shown.includes(i)?c:'#7fa9c4');return}
+  if(!shown.includes(i)){g.globalAlpha=.45;dot(now(p),6,'#7fa9c4');g.globalAlpha=1;return}
+  if($('cv').checked){const n=now(p),s=Array.from({length:frames+1},(_,j)=>[n[0]+n[2]*j/10,n[1]+n[3]*j/10]);path(s,f,'#9fd8ff',[2,4]);dot(lerp(s,f),7,null,'#9fd8ff',[2,3])}
+  path(paths[i],f,c,null,2.5);dot(lerp(paths[i],f),7,c);
+ });
+ const from=now(passer()),[x,y]=[X(ball[0]),Y(ball[1])];
+ g.setLineDash([2,6]);g.strokeStyle='#ffffff66';g.lineWidth=1.5;g.beginPath();g.moveTo(X(from[0]),Y(from[1]));g.lineTo(x,y);g.stroke();g.setLineDash([]);
+ g.strokeStyle='#ff8a33';g.lineWidth=3;g.beginPath();g.arc(x,y,13,0,7);g.stroke();
+ const u=clamp(f/frames,0,1),bx=from[0]+(ball[0]-from[0])*u,by=from[1]+(ball[1]-from[1])*u,size=6+Math.sin(Math.PI*u)*4;
+ g.save();g.translate(X(bx),Y(by));g.rotate(Math.atan2(Y(ball[1])-Y(from[1]),X(ball[0])-X(from[0])));g.fillStyle='#ff8a33';g.beginPath();g.ellipse(0,0,size,size*.6,0,0,7);g.fill();g.restore();
+ g.fillStyle='#fff';g.font='600 15px Outfit,system-ui';g.textAlign='left';g.fillText(f<0?'Before the throw':(clamp(f,0,frames)/10).toFixed(1)+' s after the throw',12,24);
+ $('ball').style.left=x+'px';$('ball').style.top=y+'px';
+ for(const b of document.querySelectorAll('.pickr')){const p=S.players[b.dataset.i],q=f<=0?lerp(p.history,t):+b.dataset.i===target?lerp(paths[target],f):now(p);b.style.left=X(q[0])+'px';b.style.top=Y(q[1])+'px';b.setAttribute('aria-pressed',+b.dataset.i===target)}
+ $('scrub').value=t;
+}
+const set=v=>{on=v;$('go').textContent=v?'Pause':'Play'};
+function tick(at){if(!on)return;t+=Math.min(.1,(at-last)/1000)*8;last=at;if(t>=PRE+frames+HOLD){t=PRE+frames;set(false)}draw();if(on)requestAnimationFrame(tick)}
+$('go').onclick=()=>{if(!on&&t>=PRE+frames)t=0;set(!on);last=performance.now();if(on)requestAnimationFrame(tick)};
+$('scrub').oninput=e=>{set(false);t=+e.target.value;draw()};
+const settle=()=>{predict();set(false);t=PRE+frames;draw()};
+function land(x,y){
+ // Stay within reach of the receiver and in front of the passer, where real passes land.
+ const n=now(S.players[target]),d=far([x,y],n),u=d>REACH?REACH/d:1;
+ ball=[clamp(n[0]+(x-n[0])*u,1,119),clamp(n[1]+(y-n[1])*u,.5,52.8)];frames=typical();settle();
+}
+const hold=$('ball');
+hold.onpointerdown=e=>{hold.setPointerCapture(e.pointerId);e.preventDefault();hold.focus({preventScroll:true})};
+hold.onpointermove=e=>{if(!hold.hasPointerCapture(e.pointerId))return;const b=cv.getBoundingClientRect();land((e.clientX-b.left)/view.k+view.x0,(view.h-(e.clientY-b.top))/view.k)};
+hold.onkeydown=e=>{const m={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]}[e.key];if(m){e.preventDefault();land(ball[0]+m[0],ball[1]+m[1])}};
+$('air').oninput=e=>{frames=+e.target.value;settle()};
+$('cv').onchange=()=>{$('ck').hidden=!$('cv').checked;draw()};
+function choose(i){
+ S=D.setups[i];target=S.players.findIndex(p=>p.role===0);ball=[...S.ball];
+ document.querySelectorAll('.pickr').forEach(b=>b.remove());
+ S.players.forEach((p,j)=>{if(p.role!==0&&p.role!==2)return;const b=document.createElement('button');b.className='pickr';b.dataset.i=j;b.setAttribute('aria-label','Throw to receiver '+j);b.onclick=()=>{target=j;const n=now(p);land(n[0]+n[2],n[1]+n[3])};$('stage').insertBefore(b,hold)});
+ land(...ball);
+}
+$('pick').innerHTML=D.setups.map((s,i)=>`<option value="${i}">Starting position ${i+1} of ${D.setups.length}</option>`).join('');
+$('pick').onchange=e=>choose(+e.target.value);
+$('n').textContent=D.test_plays.toLocaleString('en-US');
+function chart(){
+ if(!D)return;
+ const s=$('chart'),w=s.clientWidth,h=300,L=34,R=w<520?14:150,B=34,rows=[['Model','var(--hot)',3.5],['Constant velocity','var(--ink)',2],['Receiver meets ball','var(--soft)',2]];
+ const d=rows.map(([n])=>D.results[n].filter(v=>v!=null)),T=Math.max(...d.map(a=>a.length)),m=Math.ceil(Math.max(...d.flat()));
+ const X=i=>L+(w-L-R)*(i+1)/T,Y=v=>12+(h-B-12)*(1-v/m);let o='';
+ for(let v=0;v<=m;v+=Math.max(1,Math.ceil(m/5)))o+=`<line x1="${L}" x2="${w-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L-8}" y="${Y(v)+4}" text-anchor="end" fill="var(--soft)">${v}</text>`;
+ for(let i=9;i<T;i+=10)o+=`<text x="${X(i)}" y="${h-12}" text-anchor="middle" fill="var(--soft)">${(i+1)/10} s</text>`;
+ let ys=[];
+ rows.forEach(([n,c,q],j)=>{const a=d[j];o+=`<polyline fill="none" stroke="${c}" stroke-width="${q}" stroke-linejoin="round" points="${X(-1)},${Y(0)} ${a.map((v,i)=>X(i)+','+Y(v)).join(' ')}"/>`;
+  if(R>100){let y=Y(a[a.length-1])+4;while(ys.some(z=>Math.abs(z-y)<17))y+=4;ys.push(y);o+=`<text x="${X(a.length-1)+8}" y="${y}" fill="${c}" font-weight="600">${n}</text>`}
+  else o+=`<text x="${L+10}" y="${26+j*18}" fill="${c}" font-weight="600">${n}</text>`});
+ s.innerHTML=o;
+}
+choose(D.setups.length-1);$('pick').value=D.setups.length-1;chart();
+new ResizeObserver(()=>{draw();chart()}).observe($('chart'));
+}
+</script>
